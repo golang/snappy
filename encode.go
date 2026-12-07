@@ -129,9 +129,12 @@ func NewWriter(w io.Writer) *Writer {
 // framing format described at
 // https://github.com/google/snappy/blob/master/framing_format.txt
 //
-// The Writer returned buffers writes. Users must call Close to guarantee all
-// data has been forwarded to the underlying io.Writer. They may also call
-// Flush zero or more times before calling Close.
+// The Writer returned buffers writes. Calling Flush forwards everything
+// buffered so far to the underlying io.Writer and leaves the Writer usable, so
+// a caller that writes incrementally, or that keeps writing after flushing,
+// does not need Close. Calling Close additionally marks the Writer closed, after
+// which further writes fail; it is only needed when the Writer will not be
+// used again.
 func NewBufferedWriter(w io.Writer) *Writer {
 	return &Writer{
 		w:    w,
