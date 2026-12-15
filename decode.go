@@ -59,6 +59,14 @@ func Decode(dst, src []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Reject src that is too short to decode to dLen bytes, before allocating
+	// dst. A non-empty block must start with a literal, which needs at least 2
+	// bytes of src to produce 1 byte of dst. After that, the densest element
+	// is a tagCopy2, which needs 3 bytes of src to produce up to 64 bytes of
+	// dst.
+	if dLen > 0 && len(src)-s < 2+((dLen-1)/64)*3 {
+		return nil, ErrCorrupt
+	}
 	if dLen <= len(dst) {
 		dst = dst[:dLen]
 	} else {
