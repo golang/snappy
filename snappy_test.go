@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -384,6 +385,95 @@ loop:
 					i, tc.desc, j, x, w, dBuf)
 				continue loop
 			}
+		}
+	}
+}
+
+func TestDecodeInfeasibleLength(t *testing.T) {
+	maxU32Err := ErrCorrupt
+	if strconv.IntSize == 32 {
+		maxU32Err = ErrTooLarge
+	}
+
+	testCases := []struct {
+		desc    string
+		input   string
+		wantErr error
+	}{{
+		"dLen=1, empty payload",
+		"\x01",
+		ErrCorrupt,
+	}, {
+		"dLen=1, 1-byte payload",
+		"\x01\x00",
+		ErrCorrupt,
+	}, {
+		"dLen=65, 4-byte payload",
+		"\x41\x00a\x1d\x01",
+		ErrCorrupt,
+	}, {
+		"dLen=1, 5-byte overlong varint + 1-byte payload",
+		"\x81\x80\x80\x80\x00\x00",
+		ErrCorrupt,
+	}, {
+		"dLen=4GiB-1, tiny payload",
+		"\xff\xff\xff\xff\x0f\x00a\xfe\x01\x00",
+		maxU32Err,
+	}}
+
+	for _, tc := range testCases {
+		src := []byte(tc.input)
+		allocs := testing.AllocsPerRun(10, func() {
+			if got, err := Decode(nil, src); got != nil || err != tc.wantErr {
+				t.Fatalf("%s: Decode(nil, ...) = (%v, %v), want (nil, %v)", tc.desc, got, err, tc.wantErr)
+			}
+		})
+		if allocs != 0 {
+			t.Errorf("%s: Decode(nil, ...) allocated %.1f times, want 0", tc.desc, allocs)
+		}
+	}
+}
+
+func TestDecodeValidMinimumLength(t *testing.T) {
+	testCases := []struct {
+		desc  string
+		input string
+		want  string
+	}{{
+		"dLen=1, 2-byte literal",
+		"\x01\x00a",
+		"a",
+	}, {
+		"dLen=65, literal + 1 tagCopy2",
+		"\x41\x00a\xfe\x01\x00",
+		strings.Repeat("a", 65),
+	}, {
+		"dLen=129, literal + 2 tagCopy2",
+		"\x81\x01\x00a\xfe\x01\x00\xfe\x01\x00",
+		strings.Repeat("a", 129),
+	}}
+
+	for _, tc := range testCases {
+		src := []byte(tc.input)
+		got, err := Decode(nil, src)
+		if err != nil || string(got) != tc.want {
+			t.Errorf("%s: Decode = (%q, %v), want (%q, nil)", tc.desc, got, err, tc.want)
+		}
+		if got, err := Decode(nil, src[:len(src)-1]); got != nil || err != ErrCorrupt {
+			t.Errorf("%s (truncated): Decode = (%v, %v), want (nil, ErrCorrupt)", tc.desc, got, err)
+		}
+	}
+}
+
+func TestDecodedLenHeaderOnly(t *testing.T) {
+	for _, hdr := range []string{"\x00", "\x80\x80\x80\x80\x04"} {
+		if _, err := DecodedLen([]byte(hdr)); err != nil {
+			t.Errorf("DecodedLen(%x) unexpected error: %v", hdr, err)
+		}
+	}
+	if strconv.IntSize == 64 {
+		if n, err := DecodedLen([]byte("\xff\xff\xff\xff\x0f")); err != nil || uint64(n) != 0xffffffff {
+			t.Errorf("DecodedLen(0xffffffff) = (%d, %v), want (%d, nil)", n, err, uint64(0xffffffff))
 		}
 	}
 }
